@@ -1,0 +1,8 @@
+name: PlayerDisguise
+version: 1.0.0
+main: me.playerdisguise.PlayerDisguise
+api-version: '1.21'
+commands:
+  playerdisguise:
+    aliases: [pd]
+    usage: /playerdisguise <set|unset|list|on|off>
