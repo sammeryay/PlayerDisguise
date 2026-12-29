@@ -46,6 +46,14 @@ public final class PlayerDisguise extends JavaPlugin {
             }
 
             getServer().getPluginManager().registerEvents(new HideListener(this), this);
+            // Re-apply the scrambled tab name in case something overwrites it
+            Bukkit.getScheduler().runTaskTimer(this, () -> {
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    if (!isOn(p.getUniqueId())) continue;
+                    p.displayName(HIDDEN);
+                    p.playerListName(HIDDEN);
+                }
+            }, 10L, 10L);
             Bukkit.getOnlinePlayers().forEach(p -> { if (isOn(p.getUniqueId())) disguise(p); });
         } catch (Throwable error) {
             startError = error.toString();
@@ -101,20 +109,46 @@ public final class PlayerDisguise extends JavaPlugin {
     void disguise(Player player) {
         UUID id = player.getUniqueId();
         originals.putIfAbsent(id, player.getPlayerProfile());
-        String fake = "pd" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String code = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String fake = "\u00a7k" + code; // the name itself renders scrambled
+
+        String value = getConfig().getString("skin.value", "");
+        String signature = getConfig().getString("skin.signature", "");
+        ProfileProperty skin = value.isEmpty() || signature.isEmpty()
+                ? null : new ProfileProperty("textures", value, signature);
+        try {
+            apply(player, fake, skin);
+        } catch (IllegalArgumentException error) {
+            getLogger().warning("Server rejected the scrambled name: " + error.getMessage());
+            fake = "pd" + code;
+            apply(player, fake, skin);
+        }
+
         String previous = fakeNames.put(id, fake);
         if (previous != null) team.removeEntry(previous);
         team.addEntry(fake);
-
-        PlayerProfile profile = Bukkit.createProfile(id, fake);
-        String value = getConfig().getString("skin.value", "");
-        String signature = getConfig().getString("skin.signature", "");
-        if (!value.isEmpty() && !signature.isEmpty()) {
-            profile.setProperty(new ProfileProperty("textures", value, signature));
-        }
-        player.setPlayerProfile(profile);
+        team.addEntry(realName(id)); // backup: scrambles the nametag if the rename fails
         player.displayName(HIDDEN);
         player.playerListName(HIDDEN);
+        refresh(player);
+    }
+
+    private void apply(Player player, String name, ProfileProperty skin) {
+        PlayerProfile profile = Bukkit.createProfile(player.getUniqueId(), name);
+        if (skin != null) profile.setProperty(skin);
+        player.setPlayerProfile(profile);
+    }
+
+    /** Makes everyone else's game forget the player and load them again. */
+    private void refresh(Player player) {
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!player.isOnline()) return;
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (viewer.equals(player) || !viewer.canSee(player)) continue;
+                viewer.hidePlayer(this, player);
+                viewer.showPlayer(this, player);
+            }
+        }, 2L);
     }
 
     private void reveal(Player player) {
@@ -124,6 +158,7 @@ public final class PlayerDisguise extends JavaPlugin {
         player.displayName(null);
         player.playerListName(null);
         forget(player.getUniqueId());
+        if (isEnabled()) refresh(player);
     }
 
     /** Drops the temporary name, e.g. after the player leaves. */
@@ -131,6 +166,7 @@ public final class PlayerDisguise extends JavaPlugin {
         originals.remove(id);
         String fake = fakeNames.remove(id);
         if (fake != null) team.removeEntry(fake);
+        if (isSet(id)) team.removeEntry(realName(id));
     }
 
     // ---------- commands ----------
@@ -182,7 +218,12 @@ public final class PlayerDisguise extends JavaPlugin {
             }
             data.set("players." + id + ".on", on);
             save();
-            if (on) disguise(player); else reveal(player);
+            if (on) {
+                rememberName(id, player.getName()); // exact capitals, for the team entry
+                disguise(player);
+            } else {
+                reveal(player);
+            }
             sender.sendMessage(ChatColor.GREEN + "Disguise " + sub + ".");
             return true;
         }
@@ -195,8 +236,11 @@ public final class PlayerDisguise extends JavaPlugin {
         if (sub.equals("list")) {
             if (setPlayers().isEmpty()) sender.sendMessage("Nobody is set.");
             for (UUID id : setPlayers()) {
+                Player online = Bukkit.getPlayer(id);
+                String seenAs = online != null && isOn(id)
+                        ? " (server name: " + online.getName().replace('\u00a7', '&') + ")" : "";
                 sender.sendMessage(realName(id) + ": " + (isOn(id)
-                        ? ChatColor.GREEN + "ON" : ChatColor.GRAY + "off"));
+                        ? ChatColor.GREEN + "ON" : ChatColor.GRAY + "off") + seenAs);
             }
             return true;
         }
