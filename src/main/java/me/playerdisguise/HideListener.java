@@ -89,9 +89,11 @@ final class HideListener implements Listener {
         e.viewers().forEach(v -> v.sendMessage(line));
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onPing(PaperServerListPingEvent e) {
-        e.getListedPlayers().removeIf(info -> plugin.isOn(info.id()));
+        e.getListedPlayers().replaceAll(info -> plugin.isOn(info.id())
+                ? new PaperServerListPingEvent.ListedPlayerInfo("\u00a7kXXXXXXXXXX", UUID.randomUUID())
+                : info);
     }
 
     // ---------- commands ----------
