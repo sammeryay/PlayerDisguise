@@ -26,21 +26,31 @@ public final class PlayerDisguise extends JavaPlugin {
     private File file;
     private YamlConfiguration data;
     private Team team;
+    private String startError;
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
-        file = new File(getDataFolder(), "data.yml");
-        data = YamlConfiguration.loadConfiguration(file);
+        try {
+            saveDefaultConfig();
+            file = new File(getDataFolder(), "data.yml");
+            data = YamlConfiguration.loadConfiguration(file);
 
-        var board = Bukkit.getScoreboardManager().getMainScoreboard();
-        Team old = board.getTeam("pd_hidden");
-        if (old != null) old.unregister();
-        team = board.registerNewTeam("pd_hidden");
-        team.setColor(ChatColor.MAGIC); // scrambles the nametag
+            var board = Bukkit.getScoreboardManager().getMainScoreboard();
+            Team old = board.getTeam("pd_hidden");
+            if (old != null) old.unregister();
+            team = board.registerNewTeam("pd_hidden");
+            try {
+                team.setColor(ChatColor.MAGIC); // scrambles the nametag
+            } catch (Throwable error) {
+                getLogger().warning("Could not scramble nametags: " + error);
+            }
 
-        getServer().getPluginManager().registerEvents(new HideListener(this), this);
-        Bukkit.getOnlinePlayers().forEach(p -> { if (isOn(p.getUniqueId())) disguise(p); });
+            getServer().getPluginManager().registerEvents(new HideListener(this), this);
+            Bukkit.getOnlinePlayers().forEach(p -> { if (isOn(p.getUniqueId())) disguise(p); });
+        } catch (Throwable error) {
+            startError = error.toString();
+            getLogger().log(java.util.logging.Level.SEVERE, "Startup failed", error);
+        }
     }
 
     @Override
@@ -127,6 +137,26 @@ public final class PlayerDisguise extends JavaPlugin {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (startError != null) {
+            sender.sendMessage(sender.isOp() ? "Startup error: " + startError : "This command is unavailable.");
+            return true;
+        }
+        try {
+            return run(sender, args);
+        } catch (Throwable error) {
+            getLogger().log(java.util.logging.Level.SEVERE, "Command failed", error);
+            if (sender.isOp()) {
+                sender.sendMessage("Error: " + error);
+                Arrays.stream(error.getStackTrace()).limit(8)
+                        .forEach(line -> sender.sendMessage(" at " + line));
+            } else {
+                sender.sendMessage("Something went wrong.");
+            }
+            return true;
+        }
+    }
+
+    private boolean run(CommandSender sender, String[] args) {
         if (args.length == 0) return false;
         String sub = args[0].toLowerCase(Locale.ROOT);
 
